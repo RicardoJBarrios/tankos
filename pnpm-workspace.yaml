@@ -1,0 +1,12 @@
+packages:
+  - 'packages/*'
+
+allowBuilds:
+  '@swc/core': true
+  nx: true
+  esbuild: false
+  lmdb: false
+  msgpackr-extract: false
+  '@parcel/watcher': false
+  '@firebase/util': false
+  protobufjs: false
