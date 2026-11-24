@@ -3,12 +3,21 @@ import type { Auth } from 'firebase/auth';
 import type { Firestore } from 'firebase/firestore';
 import type { FirebaseStorage } from 'firebase/storage';
 
+/**
+ * Lazily provides Firebase services to host application features.
+ */
 export interface FirebaseServices {
+  /** Loads the Firebase Auth SDK and configured Auth instance on demand. */
   auth(): Promise<Auth>;
+
+  /** Loads the Firestore SDK and configured Firestore instance on demand. */
   firestore(): Promise<Firestore>;
+
+  /** Loads the Storage SDK and configured Storage instance on demand. */
   storage(): Promise<FirebaseStorage>;
 }
 
+/** Injection token for lazy Firebase service loaders owned by the host. */
 export const FIREBASE_SERVICES = new InjectionToken<FirebaseServices>(
   'FIREBASE_SERVICES',
   {

@@ -59,6 +59,7 @@
 
 - Create and maintain all ADRs, architectural or project decisions, and working documentation inside `docs/`.
 - Do not create these documents elsewhere in the repository; organize them in the appropriate location under `docs/`.
+- Document every public code symbol with TSDoc, including exported types, interfaces, functions, classes, and their public members. Public barrel re-exports must point to documented declarations.
 
 ## GitHub collaboration
 

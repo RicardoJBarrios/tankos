@@ -2,15 +2,21 @@
 
 ## Objetivo
 
-Diseñar una librería Angular `authn` para autenticación de usuarios con Firebase
-Email/Password. Debe poder evolucionar de forma independiente y dejar límites
-claros para una futura extracción a microfrontend, sin introducir ahora
-infraestructura de microfrontends ni acoplarse a autorización (`authz`).
+Diseñar una librería Angular `authn` para autenticación de usuarios, comenzando
+con Firebase Email/Password y dejando el dominio y los puertos preparados para
+añadir autenticación federada (por ejemplo, Google) u otros proveedores. Debe
+poder evolucionar de forma independiente y dejar límites claros para una futura
+extracción a microfrontend, sin introducir ahora infraestructura de
+microfrontends ni acoplarse a autorización (`authz`).
 
 La librería será una librería Nx con una API pública explícita. Sus decisiones
 de diseño priorizan las APIs estables y actuales de Angular, Firebase, NgRx,
 Zod y Angular Material, delegando en esas herramientas en vez de implementar
 abstracciones propias innecesarias.
+
+La independencia del dominio respecto a Firebase es un requisito, no una
+invitación a diseñar una plataforma universal de identidad. Se implementarán
+solo los conceptos, contratos y capacidades que `authn` utilice realmente.
 
 ## Alcance funcional inicial
 
@@ -25,8 +31,10 @@ abstracciones propias innecesarias.
 - Representar errores de forma estable y traducible.
 
 No incluye autorización, roles, permisos, políticas de acceso ni integración de
-estos conceptos con otras funcionalidades. Tampoco incluye proveedores OAuth
-en la primera versión.
+estos conceptos con otras funcionalidades. La primera implementación funcional
+se limita a email/contraseña; Google y otros proveedores federados quedan para
+iteraciones posteriores, pero su incorporación no debe exigir que el dominio
+conozca Firebase ni una tecnología OAuth concreta.
 
 ## Arquitectura por capas
 
@@ -39,16 +47,19 @@ UI de authn (Angular, Signal Forms, Material, i18n)
                      │
           Dominio y puertos estables
                      ▲
-       Adaptador Firebase Authentication
+       Adaptador(es) de proveedor
                      │
               Firebase Auth SDK
 ```
 
 ### Dominio
 
-- Define los tipos propios de `authn`, el estado de sesión y los errores/códigos
+- Define los tipos propios de `authn`, como `AuthnIdentity` y los errores/códigos
   de dominio.
-- Contiene esquemas Zod para las entradas que sean invariantes del dominio.
+- Expresa conceptos neutrales al proveedor (por ejemplo, identidad).
+  Un UID de Firebase se mapea a
+  la identidad de `authn`; no se filtra al dominio como tipo o modelo Firebase.
+- Contiene esquemas Zod para invariantes propias del dominio.
 - No importa Angular, Firebase, NgRx, Material ni APIs de la aplicación host.
 - No contiene textos traducidos; los errores se expresan mediante códigos y
   metadatos estables.
@@ -58,20 +69,39 @@ UI de authn (Angular, Signal Forms, Material, i18n)
 - Implementa los casos de uso: registro, inicio/cierre de sesión,
   restablecimiento, verificación, cambios de credenciales y eliminación.
 - Depende de puertos definidos por la librería, no del SDK de Firebase.
+- Define los contratos de entrada específicos de cada capacidad, como las
+  credenciales email/contraseña; otros métodos de autenticación no requieren
+  esos datos.
+- Expone por un puerto el estado de sesión, incluido `initializing`, que
+  representa la restauración inicial del estado del proveedor.
 - Coordina errores y resultados sin presentar textos de interfaz.
 
 ### Puertos
 
-- Puerto de proveedor de identidad para las operaciones de autenticación.
-- Puerto/flujo de cambios de sesión para observar el usuario autenticado y el
-  estado de inicialización.
-- Los contratos evitan exponer tipos Firebase. La representación pública del
-  usuario será mínima (por ejemplo, identificador, email y estado de
-  verificación), sin claims ni conceptos de autorización.
+- Puertos de capacidades para las operaciones de autenticación y para observar
+  o terminar la sesión.
+- Los contratos evitan exponer tipos Firebase. `AuthnIdentity` mantiene solo los
+  datos que usa la aplicación: un identificador opaco, email y `displayName`.
+  `id` y `displayName` son obligatorios; el adaptador normaliza el nombre si el
+  proveedor no lo entrega. Se permiten identidades sin email; el email es
+  opcional y nunca se inventa para completar el modelo. No incluye claims ni
+  conceptos de autorización.
+- Los puertos se definirán desde los casos de uso y capacidades actuales, no
+  como una abstracción especulativa para todos los proveedores posibles. Cada
+  adaptador implementará solo las operaciones requeridas. Añadir otro proveedor
+  más adelante no debería exigir cambios al dominio si puede mapear sus
+  capacidades a esos contratos.
+- La autenticación federada se incorporará como una capacidad/intent neutral
+  del puerto cuando se implemente; el adaptador traducirá, por ejemplo, una
+  solicitud de Google al mecanismo correspondiente del proveedor. Los detalles
+  de OAuth, redirect/popup, tokens y SDK quedan fuera del dominio.
 
 ### Adaptador Firebase
 
 - Usa directamente el SDK modular `firebase/auth`.
+- En la primera entrega implementa email/contraseña. Cuando se añada un
+  proveedor federado, el adaptador podrá mapearlo a Firebase Auth o añadirse
+  otro adaptador sin filtrar sus tipos al dominio.
 - Traduce operaciones y códigos de error Firebase a los resultados/códigos
   estables de `authn`.
 - Encapsula persistencia de sesión, observación de cambios y reautenticación.
@@ -82,10 +112,10 @@ UI de authn (Angular, Signal Forms, Material, i18n)
 
 ### API pública y UI
 
-- La librería expone únicamente sus entradas soportadas desde su `index.ts`
-  público: contratos/tipos necesarios, providers y componentes/facade previstos.
-- La app host consume la API pública y configura el adaptador mediante providers;
-  no importa archivos internos.
+- La librería expone `AuthnStore` y sus tipos públicos de estado/acción. La
+  aplicación host no consume casos de uso, puertos ni adaptadores y no configura
+  capacidades de bajo nivel directamente; `provideAuthnRuntime` solo conecta el
+  getter lazy durante la construcción de la librería.
 - `authn` proveerá los widgets reutilizables propios de la experiencia y el
   control de autenticación, no solo formularios: por ejemplo, badge/menú de
   usuario y controles para autenticarse o cerrar sesión, además de las vistas
@@ -106,6 +136,34 @@ UI de authn (Angular, Signal Forms, Material, i18n)
   la UI incluida o componerse de otra forma.
 - No se permitirá que `authn` importe código privado de la aplicación host ni de
   otras features.
+
+### Gestión de cuenta y aprobación de datos
+
+- Los cambios de contraseña/email y la eliminación de cuenta se invocan
+  exclusivamente mediante acciones de `AuthnStore`; la aplicación no consume
+  casos de uso, puertos, adaptadores ni Firebase Auth directamente.
+- Estas operaciones usan Firebase Auth y siguen disponibles mientras la
+  aprobación de acceso a datos de la aplicación esté pendiente. La aprobación
+  solo controla los datos protegidos de la app; no es un requisito para
+  reautenticar, cambiar credenciales o eliminar la cuenta.
+- El cambio de email requiere verificación. La eliminación depende de la
+  reautenticación de Firebase y la sesión anónima resultante se observa desde
+  Firebase, sin fabricar estado localmente.
+- No se permite acceso a Firestore/Storage para estas operaciones; sus reglas
+  deny-by-default no se modifican.
+
+#### Decisión de integración y primer corte
+
+- `AuthnStore` es el único punto de integración Angular de `authn`: la app host
+  observa su estado y llama sus acciones. Casos de uso, puertos y adaptadores
+  Firebase permanecen internos y no se reexportan desde `index.ts`.
+- La app configura únicamente el getter lazy del servicio Firebase mediante
+  `provideAuthnRuntime`; ese detalle de construcción no expone operaciones de
+  bajo nivel al host. `/sign-in` es una página propiedad del host y se carga
+  mediante `loadComponent`; Firebase Auth se carga de forma diferida al
+  inicializar el store de autenticación que observa la sesión. El primer UI
+  slice es exclusivamente el formulario accesible de acceso email/contraseña:
+  no incluye registro, recuperación, menú, federación ni autorización.
 
 ## Sesión local y estado reactivo
 
@@ -194,13 +252,29 @@ UI de authn (Angular, Signal Forms, Material, i18n)
 
 ## Pruebas y validación
 
-- Pruebas unitarias de esquemas y traducción de errores.
-- Pruebas de casos de uso con un proveedor falso, incluyendo errores y estados de
-  sesión.
-- Pruebas del adaptador contra Firebase Auth Emulator para el ciclo principal,
-  sin depender de recursos cloud.
-- Pruebas de componentes/formularios para validación, accesibilidad, estados y
-  mensajes localizados.
+- **Unitarias:** esquemas, traducción de errores y casos de uso. Todas las
+  dependencias externas de la unidad bajo prueba se sustituyen por mocks/fakes;
+  no se carga el SDK de Firebase ni se inicia un emulador.
+- **Integración del adaptador:** usar el SDK modular real de Firebase Auth contra
+  Firebase Auth Emulator, sin UI ni recursos cloud. El target Nx
+  `authn:integration` inicia el target local de emuladores como dependencia,
+  excluye esta suite de `authn:test`, no usa caché y cubre registro, login,
+  envío de verificación, recuperación de contraseña, observación y cierre de
+   sesión, cambio de contraseña, solicitud de verificación para el cambio de
+   email y eliminación de cuenta reautenticada. La eliminación de Auth no purga
+   datos de Firestore ni Storage; esos datos quedan fuera de esta capacidad.
+   Ejecutar con `pnpm nx run authn:integration`. Las cuentas usan correo único
+   y se eliminan al terminar, con limpieza de respaldo si falla el flujo.
+- **E2E:** Playwright valida unos pocos recorridos críticos de usuario a través
+  de la app completa, también contra el emulador. No debe duplicar toda la
+  cobertura del adaptador; se ejecuta mediante
+  `pnpm nx run tankos-e2e:e2e:firebase`.
+- Los emuladores se orquestan mediante targets Nx, nunca iniciando Firebase CLI
+  directamente. Para trabajo local, el workspace usa
+  `pnpm nx run tankos:firebase-emulators`; la integración no selecciona ni
+  modifica un proyecto remoto.
+- **UI:** pruebas de componentes/formularios para validación, accesibilidad,
+  estados y mensajes localizados.
 - Validación de límites de dependencia y API pública Nx.
 - Ejecutar build, test y lint mediante los targets Nx existentes o los que se
   definan para `authn`.

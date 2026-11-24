@@ -1,3 +1,15 @@
 import { Route } from '@angular/router';
 
-export const appRoutes: Route[] = [];
+/** Host application routes; authentication UI is loaded only when navigated to. */
+export const appRoutes: Route[] = [
+  {
+    path: 'sign-in',
+    loadComponent: () =>
+      import('./sign-in/sign-in.page').then((module) => module.SignInPage),
+  },
+  {
+    path: 'account',
+    loadComponent: () =>
+      import('./account/account.page').then((module) => module.AccountPage),
+  },
+];
