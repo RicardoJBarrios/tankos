@@ -3,8 +3,12 @@ import { nxE2EPreset } from '@nx/playwright/preset';
 import { getReadyUrl, workspaceRoot } from '@nx/devkit';
 
 const isCI = !!process.env['CI'];
+// CI must never run authentication tests against a non-emulated Firebase project.
+if (isCI) process.env['FIREBASE_EMULATORS'] = 'true';
 const useFirebaseEmulators = process.env['FIREBASE_EMULATORS'] === 'true';
-// For CI, you may want to set BASE_URL to the deployed application.
+if (useFirebaseEmulators && process.env['BASE_URL']) {
+  throw new Error('BASE_URL is not permitted for Firebase emulator E2E tests.');
+}
 // getReadyUrl moves the address to the port the dev server task reported.
 const baseURL = process.env['BASE_URL'] || getReadyUrl('http://localhost:4200');
 
@@ -29,6 +33,7 @@ export default defineConfig({
   /* Shared settings for all the projects below. See https://playwright.dev/docs/api/class-testoptions. */
   use: {
     baseURL,
+    ...(useFirebaseEmulators ? { serviceWorkers: 'block' as const } : {}),
     /* Collect trace when retrying the failed test. See https://playwright.dev/docs/trace-viewer */
     trace: 'on-first-retry',
   },
@@ -38,19 +43,19 @@ export default defineConfig({
           {
             command: 'pnpm nx run tankos:firebase-emulators',
             url: 'http://127.0.0.1:4000',
-            reuseExistingServer: true,
-            gracefulShutdown: { signal: 'SIGINT', timeout: 10_000 },
+            reuseExistingServer: false,
+            gracefulShutdown: { signal: 'SIGINT' as const, timeout: 10_000 },
             timeout: 180_000,
             cwd: workspaceRoot,
           },
         ]
       : []),
     {
-      command: isCI
-        ? 'pnpm exec nx run tankos:serve-static'
+      command: useFirebaseEmulators
+        ? 'pnpm exec nx run tankos:serve:development'
         : 'pnpm exec nx run tankos:serve',
       url: getReadyUrl('http://localhost:4200'),
-      reuseExistingServer: true,
+      reuseExistingServer: !useFirebaseEmulators,
       cwd: workspaceRoot,
     },
   ],
