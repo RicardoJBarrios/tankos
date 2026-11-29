@@ -2,17 +2,9 @@ import type { AuthnEmailPasswordCredentials } from './authn-email-password-crede
 import type { AuthnEmailAddress } from './authn-email-address.schema';
 
 /**
- * Port for email/password account creation, sign-in, and password recovery.
+ * Port for email/password sign-in and password recovery.
  */
 export interface AuthnEmailPasswordPort {
-  /**
-   * Creates an account with email and password.
-   *
-   * @param credentials Validated email/password credentials.
-   * @returns A promise that resolves when account creation completes.
-   */
-  createAccount(credentials: AuthnEmailPasswordCredentials): Promise<void>;
-
   /**
    * Starts a session using email and password.
    *

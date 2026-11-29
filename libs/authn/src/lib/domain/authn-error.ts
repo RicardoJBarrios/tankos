@@ -4,6 +4,7 @@ export type AuthnErrorCode =
   | 'email-already-in-use'
   | 'weak-password'
   | 'network-error'
+  | 'outcome-unknown'
   | 'not-authenticated'
   | 'email-unavailable'
   | 'requires-recent-login'

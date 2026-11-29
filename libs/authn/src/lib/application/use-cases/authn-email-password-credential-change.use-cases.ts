@@ -1,28 +1,14 @@
 import type { AuthnEmailPasswordCredentialChangePort } from '../ports/authn-email-password-credential-change.port';
+import type { AuthnOperationGuard } from '../ports/authn-operation-guard';
 import type { AuthnEmailChange } from '../ports/authn-email-change.schema';
 import type { AuthnPasswordChange } from '../ports/authn-password-change.schema';
+import type { AuthnInputParser } from './authn-input-parser';
 
 /** Runtime parser for password-change input. */
-export interface AuthnPasswordChangeParser {
-  /**
-   * Validates and returns password-change input.
-   *
-   * @param input Untrusted password-change input.
-   * @returns Validated password-change input.
-   */
-  parse(input: unknown): AuthnPasswordChange;
-}
+export type AuthnPasswordChangeParser = AuthnInputParser<AuthnPasswordChange>;
 
 /** Runtime parser for email-change input. */
-export interface AuthnEmailChangeParser {
-  /**
-   * Validates and returns email-change input.
-   *
-   * @param input Untrusted email-change input.
-   * @returns Validated email-change input.
-   */
-  parse(input: unknown): AuthnEmailChange;
-}
+export type AuthnEmailChangeParser = AuthnInputParser<AuthnEmailChange>;
 
 /** Coordinates validated password and email changes without provider coupling. */
 export class AuthnEmailPasswordCredentialChangeUseCases {
@@ -41,20 +27,24 @@ export class AuthnEmailPasswordCredentialChangeUseCases {
   /**
    * Validates and changes the current account password.
    * @param input Untrusted password-change input.
+   * @param assertCurrent Optional guard invoked before the provider mutation.
    * @returns A promise that resolves after the operation.
    * @throws An error when validation or the change fails.
    */
-  changePassword(input: unknown): Promise<void> {
-    return this.port.changePassword(this.passwordParser.parse(input));
+  changePassword(input: unknown, assertCurrent?: AuthnOperationGuard): Promise<void> {
+    const parsed = this.passwordParser.parse(input);
+    return assertCurrent ? this.port.changePassword(parsed, assertCurrent) : this.port.changePassword(parsed);
   }
 
   /**
    * Validates and requests a verified account email change.
    * @param input Untrusted email-change input.
+   * @param assertCurrent Optional guard invoked before the provider mutation.
    * @returns A promise that resolves after the operation.
    * @throws An error when validation or the change request fails.
    */
-  changeEmail(input: unknown): Promise<void> {
-    return this.port.changeEmail(this.emailParser.parse(input));
+  changeEmail(input: unknown, assertCurrent?: AuthnOperationGuard): Promise<void> {
+    const parsed = this.emailParser.parse(input);
+    return assertCurrent ? this.port.changeEmail(parsed, assertCurrent) : this.port.changeEmail(parsed);
   }
 }

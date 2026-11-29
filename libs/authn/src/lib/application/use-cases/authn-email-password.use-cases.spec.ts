@@ -11,7 +11,6 @@ import { AuthnEmailPasswordUseCases } from './authn-email-password.use-cases';
 describe('email/password authentication use cases', () => {
   function createDependencies() {
     const port: AuthnEmailPasswordPort = {
-      createAccount: vi.fn().mockResolvedValue(undefined),
       signIn: vi.fn().mockResolvedValue(undefined),
       requestPasswordReset: vi.fn().mockResolvedValue(undefined),
     };
@@ -33,31 +32,6 @@ describe('email/password authentication use cases', () => {
       ),
     };
   }
-
-  it('validates credentials before creating an account', async () => {
-    const { port, credentialsParser, useCases } = createDependencies();
-    const input = { email: 'person@example.com', password: 'secret' };
-    const credentials = {
-      email: 'normalized@example.com',
-      password: 'secret',
-    };
-    vi.mocked(credentialsParser.parse).mockReturnValueOnce(credentials);
-
-    await useCases.createAccount(input);
-
-    expect(credentialsParser.parse).toHaveBeenCalledWith(input);
-    expect(port.createAccount).toHaveBeenCalledWith(credentials);
-  });
-
-  it('does not call the port when account credentials are invalid', () => {
-    const { port, credentialsParser, useCases } = createDependencies();
-    vi.mocked(credentialsParser.parse).mockImplementationOnce(() => {
-      throw new Error('invalid credentials');
-    });
-
-    expect(() => useCases.createAccount({})).toThrow('invalid credentials');
-    expect(port.createAccount).not.toHaveBeenCalled();
-  });
 
   it('validates credentials before signing in', async () => {
     const { port, credentialsParser, useCases } = createDependencies();
@@ -82,6 +56,19 @@ describe('email/password authentication use cases', () => {
 
     expect(() => useCases.signIn(null)).toThrow('invalid credentials');
     expect(port.signIn).not.toHaveBeenCalled();
+  });
+
+  it('checks the guard and forwards prevalidated credentials without parsing again', async () => {
+    const { port, credentialsParser, useCases } = createDependencies();
+    const credentials = { email: 'person@example.com', password: 'secret' };
+    const guard = vi.fn();
+    await useCases.signInValidated(credentials, guard);
+    expect(credentialsParser.parse).not.toHaveBeenCalled();
+    expect(guard).toHaveBeenCalledOnce();
+    expect(port.signIn).toHaveBeenCalledWith(credentials);
+    guard.mockImplementationOnce(() => { throw new Error('expired'); });
+    expect(() => useCases.signInValidated(credentials, guard)).toThrow('expired');
+    expect(port.signIn).toHaveBeenCalledOnce();
   });
 
   it('validates the email before requesting a password reset', async () => {

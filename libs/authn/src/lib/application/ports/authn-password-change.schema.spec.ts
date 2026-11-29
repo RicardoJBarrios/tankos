@@ -11,13 +11,16 @@ describe('AuthnPasswordChangeSchema', () => {
     ).toBe(true);
   });
 
-  it('rejects empty current or new passwords', () => {
+  it.each(['', undefined, null])('rejects current password %s', (currentPassword) => {
     expect(
       AuthnPasswordChangeSchema.safeParse({
-        currentPassword: '',
+        currentPassword,
         newPassword: 'y',
       }).success,
     ).toBe(false);
+  });
+
+  it('rejects an empty new password', () => {
     expect(
       AuthnPasswordChangeSchema.safeParse({
         currentPassword: 'x',

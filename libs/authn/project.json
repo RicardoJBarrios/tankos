@@ -23,9 +23,40 @@
     },
     "test": {
       "executor": "@nx/angular:unit-test",
+      "dependsOn": ["architecture-test"],
       "options": {
         "exclude": ["**/*.integration.spec.ts"],
         "watch": false
+      }
+    },
+    "distribution": {
+      "executor": "@nx/angular:package",
+      "outputs": ["{workspaceRoot}/dist/libs/authn-distribution"],
+      "options": {
+        "project": "libs/authn/ng-package.distribution.json",
+        "tsConfig": "libs/authn/tsconfig.lib.distribution.json"
+      }
+    },
+    "package-test": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["distribution"],
+      "cache": false,
+      "options": {
+        "command": "node --test tools/authn-pack-result.spec.mjs && node tools/test-authn-package.mjs"
+      }
+    },
+    "architecture-test": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "node tools/check-authn-boundaries.mjs"
+      }
+    },
+    "complexity": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "pnpm exec eslint --cache --cache-location node_modules/.cache/eslint-cognitive/ \"apps/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}\" \"libs/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}\" \"tools/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}\" \"eslint.config.mjs\" \".agents/skills/monitor-ci/scripts/*.mjs\" \".github/skills/monitor-ci/scripts/*.mjs\" \".opencode/skills/monitor-ci/scripts/*.mjs\""
       }
     },
     "integration": {

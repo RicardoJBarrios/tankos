@@ -1,8 +1,24 @@
-# Diseño propuesto para `authn`
+# Arquitectura y plan de `authn`
+
+Este documento reúne la arquitectura actual y las tareas pendientes del informe
+de seguridad. Describe el repositorio local; **no acredita la configuración
+efectiva ni las reglas desplegadas en Firebase**. Los apartados de evolución
+son objetivos, no funcionalidades ya implementadas.
 
 ## Objetivo
 
-Diseñar una librería Angular `authn` para autenticación de usuarios, comenzando
+Una eliminación, cambio de credenciales o solicitud de recuperación con resultado desconocido no se confirma por observar una
+sesión anónima: ese evento puede tener otra causa. El aviso neutral sobrevive
+únicamente a la transición inmediata desde la sesión que inició la operación
+hacia anónima; se oculta en cualquier transición posterior y no contiene datos
+de identidad. Es estado local y no sobrevive a una recarga. Una operación
+sensible pendiente mantiene el bloqueo hasta que el proveedor responda: no hay
+cancelación, reintento automático ni tiempo máximo que garantice su resolución.
+El inicio de sesión permanece deshabilitado mientras cualquiera de las acciones
+de cuenta serializadas esté pendiente, incluso tras una transición de sesión.
+Salir de la página no cancela una petición ya enviada.
+
+Mantener una librería Angular `authn` para autenticación de usuarios, comenzando
 con Firebase Email/Password y dejando el dominio y los puertos preparados para
 añadir autenticación federada (por ejemplo, Google) u otros proveedores. Debe
 poder evolucionar de forma independiente y dejar límites claros para una futura
@@ -20,7 +36,9 @@ solo los conceptos, contratos y capacidades que `authn` utilice realmente.
 
 ## Alcance funcional inicial
 
-- Crear una cuenta con email y contraseña.
+- Las cuentas se crean administrativamente en el panel de Firebase; la app no
+  ofrece autorregistro. El alta directa mediante la API debe bloquearse mediante
+  configuración autoritativa de Firebase, no mediante la interfaz.
 - Iniciar y cerrar sesión.
 - Observar la sesión y restaurar el estado de autenticación al iniciar la app.
 - Enviar correo de restablecimiento de contraseña.
@@ -66,7 +84,7 @@ UI de authn (Angular, Signal Forms, Material, i18n)
 
 ### Aplicación
 
-- Implementa los casos de uso: registro, inicio/cierre de sesión,
+- Implementa los casos de uso: inicio/cierre de sesión,
   restablecimiento, verificación, cambios de credenciales y eliminación.
 - Depende de puertos definidos por la librería, no del SDK de Firebase.
 - Define los contratos de entrada específicos de cada capacidad, como las
@@ -112,14 +130,30 @@ UI de authn (Angular, Signal Forms, Material, i18n)
 
 ### API pública y UI
 
-- La librería expone `AuthnStore` y sus tipos públicos de estado/acción. La
-  aplicación host no consume casos de uso, puertos ni adaptadores y no configura
-  capacidades de bajo nivel directamente; `provideAuthnRuntime` solo conecta el
-  getter lazy durante la construcción de la librería.
-- `authn` proveerá los widgets reutilizables propios de la experiencia y el
+- `@tankos/authn` expone el store; `@tankos/authn/ui` expone los componentes
+  reutilizables. La entrada de UI importa el mismo `AuthnStore` público, y las
+  rutas del host cargan los componentes bajo demanda.
+- Convención de empaquetado: la entrada principal es `src/index.ts` y cada
+  entrada secundaria usa `src/<nombre>-index.ts`, con su `ng-package.json` en
+  la carpeta secundaria correspondiente. Los alias del workspace apuntan a esos
+  mismos archivos; la implementación permanece bajo `src/lib/`.
+- Los formularios realizan validaciones locales de presentación; los casos de
+  uso mantienen la validación autoritativa antes de llamar al proveedor. Cuando
+  cambien las reglas compartidas deben revisarse ambas validaciones.
+- La librería expone `AuthnStore` y sus tipos públicos de estado/acción.
+  `@tankos/authn/firebase` expone `provideFirebaseAuthn` para conectar el getter
+  lazy del host; `provideAuthnRuntime` permite conectar un proveedor neutral
+  alternativo, responsable de validar entradas y normalizar errores.
+  Para migrar un runtime alternativo, `createUseCases()` debe devolver
+  `signInValidated(credentials, assertCurrent)`: el store ya validó las
+  credenciales y el método debe ejecutar la guarda inmediatamente antes del
+  efecto del proveedor. Este requisito cambia el contrato anterior que solo
+  devolvía `signIn`. Los consumidores directos del caso de uso siguen usando
+  `signIn(input)`, que valida entradas no confiables.
+- Como posible evolución, `authn` podría proveer otros widgets reutilizables de
   control de autenticación, no solo formularios: por ejemplo, badge/menú de
   usuario y controles para autenticarse o cerrar sesión, además de las vistas
-  de acceso/registro necesarias. Se definirán componentes standalone y
+  de acceso necesarias. Se definirían componentes standalone y
   accesibles, con inputs/outputs/APIs claros, evitando que cada feature
   reconstruya estos controles.
 - Se distinguirán widgets de presentación de los que consumen estado/acciones
@@ -152,35 +186,29 @@ UI de authn (Angular, Signal Forms, Material, i18n)
 - No se permite acceso a Firestore/Storage para estas operaciones; sus reglas
   deny-by-default no se modifican.
 
-#### Decisión de integración y primer corte
+#### Integración actual
 
 - `AuthnStore` es el único punto de integración Angular de `authn`: la app host
   observa su estado y llama sus acciones. Casos de uso, puertos y adaptadores
   Firebase permanecen internos y no se reexportan desde `index.ts`.
-- La app configura únicamente el getter lazy del servicio Firebase mediante
-  `provideAuthnRuntime`; ese detalle de construcción no expone operaciones de
-  bajo nivel al host. `/sign-in` es una página propiedad del host y se carga
-  mediante `loadComponent`; Firebase Auth se carga de forma diferida al
-  inicializar el store de autenticación que observa la sesión. El primer UI
-  slice es exclusivamente el formulario accesible de acceso email/contraseña:
-  no incluye registro, recuperación, menú, federación ni autorización.
+- El host configura `provideFirebaseAuthn` con el getter lazy de Firebase.
+  `/sign-in` y `/account` son páginas del host cargadas con `loadComponent`.
+  Los widgets implementados cubren acceso, recuperación y gestión de cuenta;
+  no hay registro, menú, federación ni autorización.
 
 ## Sesión local y estado reactivo
 
-- Firebase Auth es la única autoridad de sesión y gestiona su persistencia en el
-  navegador. Se debe elegir y configurar explícitamente el modo deseado
-  (persistencia local, de sesión o en memoria); la propuesta inicial es
-  persistencia local para recordar la sesión en visitas posteriores, salvo que
-  los requisitos de seguridad del producto indiquen lo contrario.
+- Firebase Auth es la autoridad de sesión. Se conserva la persistencia web
+  predeterminada de `getAuth()` (local cuando está disponible), no una sesión
+  limitada a una pestaña. En dispositivos compartidos se debe cerrar sesión.
+  Es independiente de la caché Firestore, actualmente en memoria por defecto.
 - No se guardarán contraseñas, tokens ni una copia persistida del usuario en
   SignalStore, localStorage u otro almacenamiento paralelo.
 - SignalStore puede representar el estado compartido derivado de Firebase:
   inicializando, autenticado/no autenticado, usuario mínimo actual y estado de
   operaciones. El store se sincroniza con los eventos de Firebase.
-- Antes de incorporar NgRx SignalStore se verificará si está instalado y se
-  evaluará su valor frente a Signals de Angular para este alcance. Se evaluará
-  igualmente `@signals-toolkit` u otra librería probada; no se añadirán dos
-  soluciones que se solapen.
+- NgRx SignalStore proporciona el estado compartido; no se añade otra solución
+  de estado solapada.
 - Las operaciones asíncronas deben exponer estados de carga y errores sin
   efectos globales ocultos.
 
@@ -191,9 +219,8 @@ UI de authn (Angular, Signal Forms, Material, i18n)
 - Zod define esquemas y tipos derivados para las entradas que requieran
   validación compartida en runtime. Se preferirá `zod/mini` cuando cubra las
   necesidades y sea compatible con la integración.
-- Se probará `validateStandardSchema` de Signal Forms con la versión instalada
-  de Zod. Solo si no cubre la conversión de errores requerida se añadirá un
-  adaptador pequeño, local y probado.
+- Los formularios usan `validateStandardSchema` con los esquemas compartidos
+  de `@tankos/authn/validation` basados en Zod Mini.
 - Las reglas de interfaz (por ejemplo, mostrar/ocultar campos o errores de
   interacción) pertenecen al formulario; las invariantes compartidas se
   mantienen en el esquema/modelo. No se duplicarán reglas en Zod y Signal Forms
@@ -204,8 +231,18 @@ UI de authn (Angular, Signal Forms, Material, i18n)
 
 ## Internacionalización
 
+- Con `ngx-translate`, `authn` mantiene catálogos
+  propios en `libs/authn/src/lib/ui/i18n/`, cargados por idioma mediante imports
+  dinámicos. El host controla el idioma y configura el servicio hijo conectado
+  con `provideAuthnTranslations` en las páginas que consumen la UI.
+- `provideAuthnTranslations` acepta reemplazos opcionales por idioma y clave,
+  aplicados sobre los textos de la librería; por ejemplo,
+  `provideAuthnTranslations({ es: { signIn: 'Acceder' } })`. Las claves no
+  reemplazadas conservan el texto de la librería. El cambio de idioma conserva
+  el estado del formulario; la precedencia del override se comprueba en tests
+  unitarios. La composición con futuros microfrontends sigue pendiente.
 - Todo texto visible —labels, botones, estados y errores presentados— debe ser
-  localizable mediante el sistema oficial de i18n de Angular.
+  localizable mediante la estrategia de traducción activa.
 - Cada librería es propietaria de sus propios mensajes y traducciones: `authn`
   mantiene sus catálogos/fuentes de traducción dentro de su proyecto y no
   depende de catálogos privados de la app host ni de otras librerías. La
@@ -213,13 +250,10 @@ UI de authn (Angular, Signal Forms, Material, i18n)
   propiedad y evitar copiar traducciones entre proyectos.
 - La UI traduce códigos estables de error a mensajes; dominio y adaptadores no
   contienen textos ligados a un idioma.
-- Se verificará cómo se integran Angular i18n, los mensajes de validación de
-  Signal Forms/Zod y Angular Material, manteniendo los recursos de cada
-  librería en su propio límite.
-- La app host puede decidir idioma/locale global y la estrategia de compilación,
-  pero no será dueña de los textos de `authn`. Antes de fijar el mecanismo, se
-  decidirá si basta la selección de idioma en build o si se requiere cambio de
-  idioma en ejecución. También se documentará cómo un host y un posible
+- Los mensajes de validación de Signal Forms/Zod están localizados en los
+  catálogos de la librería.
+- La app host decide el idioma global en ejecución, pero no es dueña de los
+  textos de `authn`. También se documentará cómo un host y un posible
   microfrontend compartirían la preferencia/locale sin centralizar catálogos de
   librerías.
 
@@ -227,25 +261,17 @@ UI de authn (Angular, Signal Forms, Material, i18n)
 
 - `authn` debe compilar y probarse como proyecto Nx con dependencias declaradas
   y una superficie pública estable.
-- La funcionalidad de autenticación debe cargarse bajo demanda. La app no
-  importará componentes, stores, providers ni código de `authn` desde su ruta de
-  arranque o desde el shell público; rutas y pantallas de autenticación usarán
-  `loadChildren`/`loadComponent` con imports dinámicos de Angular Router.
-- El SDK de Firebase Auth, su adaptador y la suscripción al estado de sesión no
-  se inicializarán hasta que una funcionalidad de autenticación los solicite.
-  Las rutas públicas no deben activar Auth únicamente para determinar si el
-  visitante está autenticado. Si una futura característica pública necesita
-  estado de usuario, deberá declararse como uso explícito de la capacidad de
-  autenticación y evaluarse su impacto en carga.
-- Se comprobará el bundle de producción para confirmar que el código de
-  autenticación/Firebase Auth queda fuera del bundle inicial y se descarga solo
-  al navegar o invocar una funcionalidad que lo requiera. Firebase App u otros
-  productos no relacionados deben conservar su propia carga bajo demanda.
+- El store y el proveedor se conectan desde el bootstrap actual para observar
+  sesión. Las páginas, widgets, catálogos, SDK y adaptador Firebase se cargan
+  de forma diferida; no se afirma que todo el código de authn quede fuera del
+  bundle inicial. El último build observado registró 311,40 kB iniciales y un
+  chunk diferido para el adaptador.
 - No debe asumir rutas, layout, estado privado, traducciones de otras
   librerías o configuración visual de la aplicación host. Sus propios mensajes
   traducibles pertenecen a `authn`.
-- Las dependencias entre capas se expresarán con contratos/providers; las reglas
-  de tags y límites de Nx impedirán dependencias inversas o acceso a internals.
+- Los contratos/providers y `authn:architecture-test` restringen dependencias
+  inversas y acceso del host a internals conocidos; la comprobación estática no
+  cubre todos los aliases ni consumidores externos.
 - Se busca que la librería pueda extraerse más adelante. Publicación, carga
   remota, despliegue independiente y protocolo entre microfrontends quedan fuera
   del alcance actual.
@@ -257,14 +283,14 @@ UI de authn (Angular, Signal Forms, Material, i18n)
   no se carga el SDK de Firebase ni se inicia un emulador.
 - **Integración del adaptador:** usar el SDK modular real de Firebase Auth contra
   Firebase Auth Emulator, sin UI ni recursos cloud. El target Nx
-  `authn:integration` inicia el target local de emuladores como dependencia,
-  excluye esta suite de `authn:test`, no usa caché y cubre registro, login,
+   `authn:integration` ejecuta los emuladores locales con el proyecto demo,
+   excluye esta suite de `authn:test`, no usa caché y cubre login,
   envío de verificación, recuperación de contraseña, observación y cierre de
    sesión, cambio de contraseña, solicitud de verificación para el cambio de
    email y eliminación de cuenta reautenticada. La eliminación de Auth no purga
    datos de Firestore ni Storage; esos datos quedan fuera de esta capacidad.
    Ejecutar con `pnpm nx run authn:integration`. Las cuentas usan correo único
-   y se eliminan al terminar, con limpieza de respaldo si falla el flujo.
+   y se aprovisionan mediante el emulador, con limpieza de respaldo si falla el flujo.
 - **E2E:** Playwright valida unos pocos recorridos críticos de usuario a través
   de la app completa, también contra el emulador. No debe duplicar toda la
   cobertura del adaptador; se ejecuta mediante
@@ -279,20 +305,118 @@ UI de authn (Angular, Signal Forms, Material, i18n)
 - Ejecutar build, test y lint mediante los targets Nx existentes o los que se
   definan para `authn`.
 
-## Decisiones pendientes para cerrar antes de implementar
+## Estado de seguridad, validación y tareas pendientes
 
-1. Confirmar persistencia local de Firebase como valor inicial o elegir sesión/
-   memoria.
-2. Confirmar la lista de operaciones de la primera entrega, en especial cambio
-   de email/contraseña y eliminación de cuenta.
-3. Decidir si el cambio de idioma debe funcionar en runtime; afecta la elección
-   de estrategia i18n para una futura composición con microfrontends.
-4. Verificar dependencias/versiones disponibles de NgRx SignalStore, Angular
-   Material y `@signals-toolkit`, y elegir solo las que aporten valor.
-5. Verificar compatibilidad concreta de Zod 4.6.7 (incluido `zod/mini`) con
-   `validateStandardSchema` en Angular 22.2.
-6. Confirmar las fronteras de carga diferida: qué rutas/features solicitan
-   `authn`, cómo se carga su traducción y cómo comprobar la exclusión del bundle
-   inicial.
-7. Inventariar los widgets públicos de primera entrega y decidir cuáles son
-   presentacionales y cuáles activan el estado/Firebase Auth.
+### Admisión y operación
+
+- No existe alta de usuario final en los puertos, casos de uso ni adaptador;
+  los tests aprovisionan cuentas exclusivamente en el emulador. Esto **no bloquea
+  la API remota**. Sigue pendiente comprobar, con autorización específica,
+  `disabledUserSignup=true`, `disabledUserDeletion=false`, proveedores y
+  tenants aplicables y verificar el comportamiento efectivo.
+- La recuperación muestra resultado genérico incluso ante `auth/user-not-found`.
+  Las pruebas locales cubren cuentas existentes y ausentes; no demuestran la
+  protección remota contra enumeración ni diferencias de tiempo o respuestas API.
+- Pendiente definir aprovisionamiento administrativo, baja idempotente, limpieza
+  de datos de Firestore/Storage y revocación de sesiones. Eliminar una identidad
+  no elimina sus datos ni garantiza revocación inmediata de todos los ID tokens.
+- Pendiente evaluar política de contraseñas, reCAPTCHA/antiabuso, MFA, App Check,
+  cuotas, alertas, costes y accesibilidad. App Check no sustituye autorización.
+  El esquema de contraseña nueva solo exige un valor no vacío y no pretende
+  representar la política remota.
+- Rules de Firestore y Storage son deny-by-default localmente; las pruebas de
+  emulador deniegan operaciones de clientes anónimos y autenticados. Cuando
+  existan datos reales deben diseñarse reglas por UID/pertenencia, campos y
+  consultas; los SDK administrativos omiten Rules y requieren IAM.
+- Definir CSP/Trusted Types, telemetría sin secretos, protección de tokens y
+  estrategia de revocación según riesgo. No consultar, cambiar ni desplegar
+  recursos remotos sin autorización específica.
+
+### Sesión y concurrencia
+
+- `AuthnStore` expone `session`, `sessionVersion`, `identity`, `signInState`,
+  `recovery`, `verification`, `signOutAction`, `sessionRefresh`,
+  `credentialChangeState` y `accountDeletionState`. Los campos internos están
+  ocultos en la API tipada, no protegidos como barrera de seguridad en runtime.
+  `accountAction` fue eliminado: los consumidores deben migrar a los selectores
+  específicos.
+- Las operaciones de cuenta se excluyen mutuamente y del inicio de sesión;
+  solicitudes duplicadas se rechazan. La recuperación tiene estado propio.
+  Las versiones de sesión filtran errores y resultados tardíos, incluso tras
+  salida y retorno del mismo UID; los formularios limpian contraseñas y feedback
+  al cambiar de sesión, pero conservan su estado al cambiar de idioma.
+- Los cambios de credenciales y la baja comprueban la sesión tras reautenticar y
+  antes de la mutación Firebase. Esto depende de transiciones comunicadas por el
+  observador; no cancela ni deshace solicitudes ya enviadas. Una transición
+  aislada observada tampoco demuestra qué operación la causó.
+- `retrySessionObservation()` reintenta el observador y `refreshSession()`
+  recarga usuario y token sin exponerlo. La persistencia local de Auth no
+  garantiza revocación inmediata. Continuar revisando carreras y transiciones.
+
+### Accesibilidad e internacionalización
+
+- Los errores de campos usan `aria-invalid` y `aria-describedby`, fuera de las
+  etiquetas; Chromium verifica nombres, descripciones, idioma, foco y pegado.
+  **Pendiente revisión manual con lector de pantalla y gestor de contraseñas.**
+  Los identificadores dependen del orden de creación: verificar si se añade SSR
+  con hidratación.
+- El host sincroniza `document.lang` y, tras cargar Auth, `Auth.languageCode`.
+  La reacción de idioma no garantiza el locale de una petición simultánea.
+  El emulador confirma la cabecera española de recuperación, no la entrega ni
+  contenido de correos remotos. Revisar calidad lingüística y composición futura.
+
+### Paquete, CI y evidencia
+
+- Entradas públicas: `@tankos/authn`, `@tankos/authn/ui`,
+  `@tankos/authn/validation` y `@tankos/authn/firebase`. El target
+  `authn:distribution` genera APF con compilación parcial; `authn:package-test`
+  instala el paquete fuera del workspace, prueba peers, exports, tipos
+  `bundler`/`nodenext`, traducciones y clase de error. Requiere registro npm y
+  no demuestra compatibilidad de todas las versiones ni publicación.
+- `authn:architecture-test` está conectado a `authn:test` y limita imports
+  literales de las capas y del host, con pruebas negativas. No cubre todas las
+  configuraciones TypeScript ni consumidores externos.
+- En modo CI Playwright usa emuladores demo, rechaza `BASE_URL`, no reutiliza
+  servidores y bloquea service workers. El fixture restringe HTTP del navegador
+  y `request`, sin redirecciones; permite WebSocket solo al servidor local 4200
+  y bloquea los demás. No controla todos los clientes Node, otros canales ni
+  contextos creados fuera del fixture.
+- `tankos-e2e:fixture-check` comprueba estáticamente los imports de los specs;
+  los targets E2E ordinario y atomizados dependen de él. La regla atomizada en
+  `nx.json` es global para `e2e-ci--src/**` y debe revisarse con otros proyectos.
+  No impide imports indirectos ni ejecución fuera de Nx.
+- Últimas verificaciones locales registradas: builds de `authn` y `tankos`,
+  139 pruebas unitarias de `authn`, 10 de `tankos`, cinco E2E Chromium de
+  accesibilidad, tres de aislamiento y cuatro de Storage/idioma; pasó también
+  `tankos-e2e:typecheck`. La integración de Auth y las pruebas de distribución
+  pasaron en ejecuciones anteriores. Persiste el aviso de presupuesto CSS en
+  `nx-welcome.ts`. No se ha verificado la ejecución del workflow remoto.
+- Pendiente volver a ejecutar las validaciones relevantes al finalizar cambios,
+  revisar actualizaciones compatibles de Nx/Angular/TypeScript/Vitest/Firebase
+  y comprobar la configuración remota únicamente con autorización específica.
+# Observed account session continuity
+
+Firebase account actions require an active successful session observation. The
+adapter records the observed Firebase user before publishing the neutral
+identity, and rejects a different `currentUser`, a mismatched identity ID, or
+an invalidated observer. The store captures an optional provider-neutral
+`AuthnRuntime.captureSessionGuard` synchronously before asynchronous account
+preparation and checks it alongside its session version. Alternative runtimes
+remain compatible without that optional hook, but must enforce their own
+provider/session continuity before side effects. A Firebase adapter used
+directly must observe the session before account actions; stopping or replacing
+the observer invalidates captured guards.
+
+Credential changes and deletion recheck after reauthentication; refresh checks
+between reload and token refresh. These checks detect observed transitions and
+reference mismatches, not all possible session replacements: Firebase can reuse a
+user object or UID, and an unobserved transition cannot be inferred from either.
+They are not atomic with provider operations and cannot cancel a request already
+sent. Backend authorization and recent-login requirements remain authoritative.
+
+After a successful verification or credential request, the store checks the
+guard again. If continuity is lost, the returned error is `outcome-unknown`:
+the provider may already have accepted the request, so retrying blindly is not
+safe. Operation-state errors remain scoped to the initiating session; the
+rejected promise carries this result even if a later session hides that state.
+Confirmed sign-out and deletion retain their expected anonymous transition.

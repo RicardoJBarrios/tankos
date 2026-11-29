@@ -11,13 +11,16 @@ describe('AuthnEmailChangeSchema', () => {
     ).toBe(true);
   });
 
-  it('rejects an empty current password or invalid new email', () => {
+  it.each(['', undefined, null])('rejects current password %s', (currentPassword) => {
     expect(
       AuthnEmailChangeSchema.safeParse({
-        currentPassword: '',
+        currentPassword,
         newEmail: 'new@example.com',
       }).success,
     ).toBe(false);
+  });
+
+  it('rejects an invalid new email', () => {
     expect(
       AuthnEmailChangeSchema.safeParse({
         currentPassword: 'x',

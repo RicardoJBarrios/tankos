@@ -1,37 +1,17 @@
 import type { AuthnEmailPasswordCredentials } from '../ports/authn-email-password-credentials.schema';
 import type { AuthnEmailAddress } from '../ports/authn-email-address.schema';
 import type { AuthnEmailPasswordPort } from '../ports/authn-email-password.port';
+import type { AuthnInputParser } from './authn-input-parser';
+
+/** Runtime parser for an email address used by authentication requests. */
+export type AuthnEmailAddressParser = AuthnInputParser<AuthnEmailAddress>;
+
+/** Runtime parser for email/password credentials. */
+export type AuthnEmailPasswordCredentialsParser =
+  AuthnInputParser<AuthnEmailPasswordCredentials>;
 
 /**
- * Runtime parser for an email address used by authentication requests.
- */
-export interface AuthnEmailAddressParser {
-  /**
-   * Validates and returns an email address.
-   *
-   * @param input Untrusted email input.
-   * @returns A validated email address.
-   * @throws An error when the input is invalid.
-   */
-  parse(input: unknown): AuthnEmailAddress;
-}
-
-/**
- * Runtime credential parser required by the email/password use cases.
- */
-export interface AuthnEmailPasswordCredentialsParser {
-  /**
-   * Validates and returns email/password credentials.
-   *
-   * @param input Untrusted credential input.
-   * @returns Validated credentials.
-   * @throws An error when the input is invalid.
-   */
-  parse(input: unknown): AuthnEmailPasswordCredentials;
-}
-
-/**
- * Coordinates email/password account creation, sign-in, and password recovery.
+ * Coordinates email/password sign-in and password recovery.
  *
  * The port and credential parser are explicit dependencies so application
  * behavior can be tested without invoking a provider or a concrete schema.
@@ -51,17 +31,6 @@ export class AuthnEmailPasswordUseCases {
   ) {}
 
   /**
-   * Creates an account after validating its credentials.
-   *
-   * @param input Untrusted credential input.
-   * @returns A promise that resolves when account creation completes.
-   * @throws An error when validation or account creation fails.
-   */
-  createAccount(input: unknown): Promise<void> {
-    return this.port.createAccount(this.credentialsParser.parse(input));
-  }
-
-  /**
    * Starts a session after validating credentials.
    *
    * @param input Untrusted credential input.
@@ -70,6 +39,17 @@ export class AuthnEmailPasswordUseCases {
    */
   signIn(input: unknown): Promise<void> {
     return this.port.signIn(this.credentialsParser.parse(input));
+  }
+
+  /**
+   * Signs in with credentials validated by the calling boundary.
+   * @param credentials Credentials already parsed by the caller.
+   * @param assertCurrent Guard checked immediately before the provider call.
+   * @returns A promise that resolves when sign-in completes.
+   */
+  signInValidated(credentials: AuthnEmailPasswordCredentials, assertCurrent: () => void): Promise<void> {
+    assertCurrent();
+    return this.port.signIn(credentials);
   }
 
   /**
