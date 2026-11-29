@@ -10,12 +10,29 @@
     "importHelpers": true,
     "target": "es2015",
     "module": "esnext",
-    "lib": ["es2020", "dom"],
+    "lib": [
+      "es2020",
+      "dom"
+    ],
     "skipLibCheck": true,
     "skipDefaultLibCheck": true,
     "paths": {
-      "@tankos/authn": ["./libs/authn/src/index.ts"]
+      "@tankos/authn": [
+        "./libs/authn/src/index.ts"
+      ],
+      "@tankos/authn/firebase": [
+        "./libs/authn/src/firebase-index.ts"
+      ],
+      "@tankos/authn/ui": [
+        "./libs/authn/src/ui-index.ts"
+      ],
+      "@tankos/authn/validation": [
+        "./libs/authn/src/validation-index.ts"
+      ]
     }
   },
-  "exclude": ["node_modules", "tmp"]
+  "exclude": [
+    "node_modules",
+    "tmp"
+  ]
 }
