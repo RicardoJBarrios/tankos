@@ -5,6 +5,7 @@ import {
   type FirebaseStorage,
 } from 'firebase/storage';
 import { environment } from '../../environments/environment';
+import { FIREBASE_EMULATOR } from './firebase-emulator';
 import { FirebaseAppService } from './firebase-app.service';
 
 @Service()
@@ -13,7 +14,11 @@ export class FirebaseStorageService {
     const storage = getStorage(inject(FirebaseAppService).instance);
 
     if (environment.useFirebaseEmulators) {
-      connectStorageEmulator(storage, '127.0.0.1', 9199);
+      connectStorageEmulator(
+        storage,
+        FIREBASE_EMULATOR.host,
+        FIREBASE_EMULATOR.ports.storage,
+      );
     }
 
     return storage;

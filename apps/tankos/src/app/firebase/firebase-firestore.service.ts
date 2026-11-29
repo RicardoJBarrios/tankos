@@ -5,6 +5,7 @@ import {
   type Firestore,
 } from 'firebase/firestore';
 import { environment } from '../../environments/environment';
+import { FIREBASE_EMULATOR } from './firebase-emulator';
 import { FirebaseAppService } from './firebase-app.service';
 
 @Service()
@@ -13,7 +14,11 @@ export class FirebaseFirestoreService {
     const firestore = getFirestore(inject(FirebaseAppService).instance);
 
     if (environment.useFirebaseEmulators) {
-      connectFirestoreEmulator(firestore, '127.0.0.1', 8080);
+      connectFirestoreEmulator(
+        firestore,
+        FIREBASE_EMULATOR.host,
+        FIREBASE_EMULATOR.ports.firestore,
+      );
     }
 
     return firestore;

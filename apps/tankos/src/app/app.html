@@ -1,2 +1,9 @@
+<label>
+  {{ 'tankos.language' | translate }}
+  <select [value]="translations.currentLang() ?? 'en'" (change)="changeLanguage($event)">
+    <option value="en">English</option>
+    <option value="es">Español</option>
+  </select>
+</label>
 <app-nx-welcome></app-nx-welcome>
 <router-outlet></router-outlet>

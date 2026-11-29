@@ -1,0 +1,8 @@
+{
+  "client": {
+    "permissions": {
+      "disabledUserSignup": true,
+      "disabledUserDeletion": false
+    }
+  }
+}

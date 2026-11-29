@@ -42,3 +42,29 @@ When a feature needs Firebase, inject `FIREBASE_SERVICES` from `apps/tankos/src/
 - The official `firebase-basics` skill is installed under `.agents/skills/` and adapted to this workspace. The upstream `firebase/agent-skills` repository does not currently offer `firebase-local-env-setup` as a separately installable skill; this guide and the root agent instructions cover local setup instead.
 - OpenCode's `firebase-docs` MCP exposes only `developerknowledge_search_documents` and `developerknowledge_get_documents`. Keep its allowlist restricted to documentation unless a user authorizes additional capabilities for a specific task.
 - Nx remains authoritative for workspace tasks. Do not run emulator startup or tests directly when a corresponding Nx target exists.
+# Política de altas de Authentication
+
+`firebase/auth-policy.json` contiene la política deseada para la configuración
+de Identity Platform: deshabilitar el autorregistro y mantener habilitada la
+eliminación de la propia cuenta. Es un cuerpo de configuración versionado,
+**no una regla de Firebase CLI ni un despliegue**: añadirlo al repositorio no
+aplica ni garantiza esta protección en ningún proyecto.
+
+La API de administración de Identity Platform admite estos campos en la
+configuración del proyecto. La aplicación requerirá una operación administrativa
+autorizada por separado y una máscara de actualización limitada a
+`client.permissions.disabledUserSignup,client.permissions.disabledUserDeletion`;
+después debe comprobarse que el API cliente rechaza el alta y que sigue
+permitiendo la eliminación. No se ha verificado que esta configuración sea
+compatible con el plan Spark del proyecto. No cambiar de plan ni activar
+Identity Platform sin autorización expresa.
+
+Firebase CLI documenta despliegue de proveedores de Authentication, pero no
+documenta esos campos de permisos en `firebase.json`. El emulador de Auth
+documenta su propia configuración para `allowDuplicateEmails`, no una garantía
+de aplicación de esta política. Por ello, sus pruebas no demuestran el bloqueo
+en producción. Hasta que se aplique y verifique en el servidor, no se debe
+considerar bloqueado el autorregistro: ocultar el formulario no es seguridad.
+
+Referencia: https://cloud.google.com/identity-platform/docs/reference/rest/v2/Config
+ y https://firebase.google.com/docs/auth/configure-providers-cli

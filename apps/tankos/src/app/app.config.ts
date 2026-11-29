@@ -5,18 +5,34 @@ import {
   provideZonelessChangeDetection,
 } from '@angular/core';
 import { provideRouter } from '@angular/router';
-import { AuthnStore } from '@tankos/authn';
+import { provideTranslateLoader, provideTranslateService, TranslateLoader, TranslateService } from '@ngx-translate/core';
+import { of } from 'rxjs';
+import { provideFirebaseAuthn } from '@tankos/authn/firebase';
 import { appRoutes } from './app.routes';
 import { FIREBASE_SERVICES } from './firebase/firebase-services';
+import { localizedAuthLoader } from './firebase/localized-auth-loader';
+import { HOST_TRANSLATIONS } from './app-translations';
 
-/** Root providers; lazy authentication configuration is setup owned by AuthnStore. */
+class AppTranslationLoader extends TranslateLoader {
+  override getTranslation(lang: string) {
+    return of(HOST_TRANSLATIONS[lang === 'es' ? 'es' : 'en']);
+  }
+}
+
+/** Root providers, including the host-selected lazy authentication provider. */
 export const appConfig: ApplicationConfig = {
   providers: [
     provideBrowserGlobalErrorListeners(),
     provideRouter(appRoutes),
-    AuthnStore.provideRuntime(() => {
+    provideTranslateService({
+      lang: 'en',
+      fallbackLang: 'en',
+      loader: provideTranslateLoader(AppTranslationLoader),
+    }),
+    provideFirebaseAuthn(() => {
       const services = inject(FIREBASE_SERVICES);
-      return () => services.auth();
+      const translations = inject(TranslateService);
+      return localizedAuthLoader(() => services.auth(), translations.currentLang);
     }),
     provideZonelessChangeDetection(),
   ],
