@@ -28,7 +28,7 @@
 
 const args = process.argv.slice(2);
 const ciInfoJson = args[0];
-const pollCount = parseInt(args[1], 10) || 0;
+const pollCount = parseInteger(args[1] ?? '0');
 const verbosity = args[2] || 'medium';
 
 function getFlag(name) {
@@ -40,30 +40,64 @@ function getArg(name) {
   return idx !== -1 && idx + 1 < args.length ? args[idx + 1] : null;
 }
 
+function parseInteger(value) {
+  if (typeof value !== 'string' || !/^\d+$/.test(value)) return null;
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number <= Math.floor(Number.MAX_SAFE_INTEGER / 180) ? number : null;
+}
+
+function numericFlag(name) {
+  return args.includes(name) ? parseInteger(getArg(name)) : 0;
+}
+
 const waitMode = getFlag('--wait-mode');
 const prevCipeUrl = getArg('--prev-cipe-url');
 const expectedSha = getArg('--expected-sha');
 const prevStatus = getArg('--prev-status');
 // Flags are documented in minutes; convert to seconds for internal comparison.
-const timeoutSeconds = parseInt(getArg('--timeout') || '0', 10) * 60;
-const newCipeTimeoutSeconds =
-  parseInt(getArg('--new-cipe-timeout') || '0', 10) * 60;
+const timeoutMinutes = numericFlag('--timeout');
+const newCipeTimeoutMinutes = numericFlag('--new-cipe-timeout');
+const timeoutSeconds = timeoutMinutes * 60;
+const newCipeTimeoutSeconds = newCipeTimeoutMinutes * 60;
 // Wall-clock seconds since monitoring began (carried across attempts); null when
 // the orchestrator doesn't supply it (see isTimedOut for that fallback).
 const elapsedArg = getArg('--elapsed-seconds');
-const elapsedSeconds = elapsedArg !== null ? parseInt(elapsedArg, 10) : null;
-const envRerunCount = parseInt(getArg('--env-rerun-count') || '0', 10);
-const inputNoProgressCount = parseInt(getArg('--no-progress-count') || '0', 10);
+const elapsedSeconds = parseInteger(elapsedArg);
+const envRerunCount = numericFlag('--env-rerun-count');
+const inputNoProgressCount = numericFlag('--no-progress-count');
 const prevCipeStatus = getArg('--prev-cipe-status');
 const prevShStatus = getArg('--prev-sh-status');
 const prevVerificationStatus = getArg('--prev-verification-status');
 const prevFailureClassification = getArg('--prev-failure-classification');
 
+if ([pollCount, timeoutMinutes, newCipeTimeoutMinutes, envRerunCount, inputNoProgressCount].includes(null)) {
+  console.log(JSON.stringify({ action: 'done', code: 'error', message: 'Invalid numeric argument' }));
+  process.exit(0);
+}
+
 // --- Parse CI info ---
+
+function validCiInfo(value) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const strings = [
+    'cipeStatus', 'selfHealingStatus', 'verificationStatus', 'selfHealingSkippedReason',
+    'failureClassification', 'autoApplySkipReason', 'userAction', 'cipeUrl', 'commitSha',
+  ];
+  const booleans = ['selfHealingEnabled', 'couldAutoApplyTasks', 'autoApplySkipped'];
+  const lists = ['failedTaskIds', 'verifiedTaskIds'];
+  const optionalType = (key, type) => value[key] == null || typeof value[key] === type;
+  return strings.every((key) => optionalType(key, 'string'))
+    && booleans.every((key) => optionalType(key, 'boolean'))
+    && lists.every((key) => value[key] === undefined ||
+      (Array.isArray(value[key]) && value[key].every((item) => typeof item === 'string')));
+}
 
 let ci;
 try {
   ci = JSON.parse(ciInfoJson);
+  if (!validCiInfo(ci)) {
+    throw new TypeError('Invalid ci_information');
+  }
 } catch {
   console.log(
     JSON.stringify({
@@ -103,16 +137,11 @@ function categorizeTasks() {
   const unverified = failedTaskIds.filter((t) => !verifiedSet.has(t));
   if (unverified.length === 0) return { category: 'all_verified' };
 
-  const e2e = unverified.filter((t) => {
-    const parts = t.split(':');
-    return parts.length >= 2 && parts[1].includes('e2e');
-  });
-  if (e2e.length === unverified.length) return { category: 'e2e_only' };
-
   const verifiable = unverified.filter((t) => {
     const parts = t.split(':');
     return !(parts.length >= 2 && parts[1].includes('e2e'));
   });
+  if (verifiable.length === 0) return { category: 'e2e_only' };
   return { category: 'needs_local_verify', verifiableTaskIds: verifiable };
 }
 
@@ -122,16 +151,12 @@ function backoff(count) {
 }
 
 function hasStateChanged() {
-  if (prevCipeStatus && cipeStatus !== prevCipeStatus) return true;
-  if (prevShStatus && selfHealingStatus !== prevShStatus) return true;
-  if (prevVerificationStatus && verificationStatus !== prevVerificationStatus)
-    return true;
-  if (
-    prevFailureClassification &&
-    failureClassification !== prevFailureClassification
-  )
-    return true;
-  return false;
+  return [
+    [prevCipeStatus, cipeStatus],
+    [prevShStatus, selfHealingStatus],
+    [prevVerificationStatus, verificationStatus],
+    [prevFailureClassification, failureClassification],
+  ].some(([previous, current]) => Boolean(previous) && current !== previous);
 }
 
 function isTimedOut() {
@@ -151,10 +176,9 @@ function isWaitTimedOut() {
 }
 
 function isNewCipe() {
-  return (
-    (prevCipeUrl && cipeUrl && cipeUrl !== prevCipeUrl) ||
-    (expectedSha && commitSha && commitSha === expectedSha)
-  );
+  const hasNewUrl = Boolean(prevCipeUrl && cipeUrl && cipeUrl !== prevCipeUrl);
+  if (expectedSha) return commitSha === expectedSha && (!prevCipeUrl || hasNewUrl);
+  return hasNewUrl;
 }
 
 // ============================================================
@@ -180,8 +204,8 @@ function isNewCipe() {
 //    13. self-healing in progress        → poll  (sh_running)
 //    14. flaky task auto-rerun           → poll  (flaky_rerun)
 //    15. fix auto-applied                → poll  (fix_auto_applied)
-//    16. auto-apply: skipped             → done  (fix_auto_apply_skipped)
-//    17. auto-apply: verification pending→ poll  (verification_pending)
+//    16. auto-apply: verification pending→ poll  (verification_pending)
+//    17. auto-apply: skipped             → done  (fix_auto_apply_skipped | fix_needs_review)
 //    18. auto-apply: verified            → done  (fix_auto_applying)
 //    19. fix: verification failed/none   → done  (fix_needs_review)
 //    20. fix: all/e2e verified           → done  (fix_apply_ready)
@@ -191,118 +215,118 @@ function isNewCipe() {
 //    24. fallback                        → poll  (fallback)
 // ============================================================
 
-function classify() {
-  // --- Wait mode ---
-  if (waitMode) {
-    if (isNewCipe()) return { action: 'poll', code: 'new_cipe_detected' };
-    // The total --timeout budget also caps time spent waiting for a new CI
-    // Attempt, so it must win over --new-cipe-timeout here; otherwise a long
-    // wait (or a sequence of apply→wait cycles) could run past --timeout.
-    if (isTimedOut()) return { action: 'done', code: 'polling_timeout' };
-    if (isWaitTimedOut()) return { action: 'done', code: 'no_new_cipe' };
-    return { action: 'wait', code: 'waiting_for_cipe' };
-  }
+function classifyWait() {
+  if (isNewCipe()) return { action: 'poll', code: 'new_cipe_detected' };
+  // The total budget also caps time waiting across apply→wait cycles.
+  if (isTimedOut()) return { action: 'done', code: 'polling_timeout' };
+  if (isWaitTimedOut()) return { action: 'done', code: 'no_new_cipe' };
+  return { action: 'wait', code: 'waiting_for_cipe' };
+}
 
-  // --- Guards ---
+function isPending(status) {
+  return status === 'NOT_STARTED' || status === 'IN_PROGRESS';
+}
+
+function classifyAutoApply() {
+  if (couldAutoApplyTasks !== true) return null;
+  if (isPending(verificationStatus))
+    return { action: 'poll', code: 'verification_pending' };
+  if (autoApplySkipped === true) {
+    if (verificationStatus !== 'COMPLETED')
+      return { action: 'done', code: 'fix_needs_review' };
+    return { action: 'done', code: 'fix_auto_apply_skipped', extra: { autoApplySkipReason } };
+  }
+  if (verificationStatus === 'COMPLETED')
+    return { action: 'done', code: 'fix_auto_applying' };
+  return null;
+}
+
+function classifyCompletedFix() {
+  if (verificationStatus !== 'COMPLETED' || !ci.failedTaskIds?.length || !ci.verifiedTaskIds)
+    return { action: 'done', code: 'fix_needs_review' };
+
+  const tasks = categorizeTasks();
+  if (tasks.category === 'all_verified' || tasks.category === 'e2e_only')
+    return { action: 'done', code: 'fix_apply_ready' };
+  return {
+    action: 'done',
+    code: 'fix_needs_local_verify',
+    extra: { verifiableTaskIds: tasks.verifiableTaskIds },
+  };
+}
+
+function classifyGuards() {
   if (isTimedOut()) return { action: 'done', code: 'polling_timeout' };
   if (noProgressCount >= 13) return { action: 'done', code: 'circuit_breaker' };
+  return null;
+}
 
-  // --- Terminal CI states ---
+function classifyTerminalCi() {
   if (cipeStatus === 'SUCCEEDED') return { action: 'done', code: 'ci_success' };
   if (cipeStatus === 'CANCELED')
     return { action: 'done', code: 'cipe_canceled' };
   if (cipeStatus === 'TIMED_OUT')
     return { action: 'done', code: 'cipe_timed_out' };
-
-  // --- CI failed, no tasks ---
   if (
     cipeStatus === 'FAILED' &&
     failedTaskIds.length === 0 &&
     selfHealingStatus == null
   )
     return { action: 'done', code: 'cipe_no_tasks' };
+  return null;
+}
 
-  // --- Environment failure ---
+function classifyEnvironmentFailure() {
   if (failureClassification === 'environment_state') {
     if (envRerunCount >= 2)
       return { action: 'done', code: 'environment_rerun_cap' };
     return { action: 'done', code: 'environment_issue' };
   }
+  return null;
+}
 
-  // --- Throttled ---
+function classifyRunningWork() {
   if (selfHealingSkippedReason === 'THROTTLED')
     return { action: 'done', code: 'self_healing_throttled' };
-
-  // --- Still running: CI ---
-  if (cipeStatus === 'IN_PROGRESS' || cipeStatus === 'NOT_STARTED')
+  if (isPending(cipeStatus))
     return { action: 'poll', code: 'ci_running' };
-
-  // --- Still running: self-healing ---
   if (
-    (selfHealingStatus === 'IN_PROGRESS' ||
-      selfHealingStatus === 'NOT_STARTED') &&
+    isPending(selfHealingStatus) &&
     !selfHealingSkippedReason
   )
     return { action: 'poll', code: 'sh_running' };
-
-  // --- Still running: flaky rerun ---
   if (failureClassification === 'flaky_task')
     return { action: 'poll', code: 'flaky_rerun' };
-
-  // --- Fix auto-applied, waiting for new CI Attempt ---
   if (userAction === 'APPLIED_AUTOMATICALLY')
     return { action: 'poll', code: 'fix_auto_applied' };
+  return null;
+}
 
-  // --- Auto-apply path (couldAutoApplyTasks) ---
-  if (couldAutoApplyTasks === true) {
-    if (autoApplySkipped === true)
-      return {
-        action: 'done',
-        code: 'fix_auto_apply_skipped',
-        extra: { autoApplySkipReason },
-      };
-    if (
-      verificationStatus === 'NOT_STARTED' ||
-      verificationStatus === 'IN_PROGRESS'
-    )
-      return { action: 'poll', code: 'verification_pending' };
-    if (verificationStatus === 'COMPLETED')
-      return { action: 'done', code: 'fix_auto_applying' };
-    // verification FAILED or NOT_EXECUTABLE → falls through to fix_needs_review
-  }
-
-  // --- Fix available ---
-  if (selfHealingStatus === 'COMPLETED') {
-    if (
-      verificationStatus === 'FAILED' ||
-      verificationStatus === 'NOT_EXECUTABLE' ||
-      (couldAutoApplyTasks !== true && !verificationStatus)
-    )
-      return { action: 'done', code: 'fix_needs_review' };
-
-    const tasks = categorizeTasks();
-    if (tasks.category === 'all_verified' || tasks.category === 'e2e_only')
-      return { action: 'done', code: 'fix_apply_ready' };
-    return {
-      action: 'done',
-      code: 'fix_needs_local_verify',
-      extra: { verifiableTaskIds: tasks.verifiableTaskIds },
-    };
-  }
-
-  // --- Fix failed ---
+function classifyFix() {
+  const autoApply = classifyAutoApply();
+  if (autoApply) return autoApply;
+  if (selfHealingStatus === 'COMPLETED') return classifyCompletedFix();
   if (selfHealingStatus === 'FAILED')
     return { action: 'done', code: 'fix_failed' };
-
-  // --- No fix available ---
   if (
     cipeStatus === 'FAILED' &&
     (selfHealingEnabled === false || selfHealingStatus === 'NOT_EXECUTABLE')
   )
     return { action: 'done', code: 'no_fix' };
+  return null;
+}
 
-  // --- Fallback ---
-  return { action: 'poll', code: 'fallback' };
+function classify() {
+  if (waitMode) return classifyWait();
+  const guard = classifyGuards();
+  if (guard) return guard;
+  const terminal = classifyTerminalCi();
+  if (terminal) return terminal;
+  const environmentFailure = classifyEnvironmentFailure();
+  if (environmentFailure) return environmentFailure;
+  const runningWork = classifyRunningWork();
+  if (runningWork) return runningWork;
+  return classifyFix() ?? { action: 'poll', code: 'fallback' };
 }
 
 // ============================================================
@@ -381,10 +405,9 @@ const resetProgressCodes = new Set([
   'fix_needs_local_verify',
 ]);
 
-function formatMessage(msg) {
+function formatMessage(msg, statusKey) {
   if (verbosity === 'minimal') {
-    const currentStatus = `${cipeStatus}|${selfHealingStatus}|${verificationStatus}`;
-    if (currentStatus === (prevStatus || '')) return null;
+    if (statusKey === prevStatus) return null;
     return msg;
   }
   if (verbosity === 'verbose') {
@@ -406,12 +429,14 @@ function buildOutput(decision) {
 
   const msgFn = messages[code];
   const rawMsg = msgFn ? msgFn(extra) : `Unknown: ${code}`;
-  const message = formatMessage(rawMsg);
+  const statusKey = JSON.stringify([action, code, rawMsg]);
+  const message = formatMessage(rawMsg, statusKey);
 
   const result = {
     action,
     code,
     message,
+    statusKey,
     noProgressCount: resetProgressCodes.has(code) ? 0 : noProgressCount,
     envRerunCount,
   };

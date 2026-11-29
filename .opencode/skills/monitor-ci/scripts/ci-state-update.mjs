@@ -26,48 +26,48 @@ function getArg(name) {
   return idx !== -1 && idx + 1 < args.length ? args[idx + 1] : null;
 }
 
+function nonNegativeInteger(name, defaultValue) {
+  if (!args.includes(name)) return defaultValue;
+  const value = getArg(name);
+  if (value === null || !/^\d+$/.test(value)) return null;
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number < Number.MAX_SAFE_INTEGER ? number : null;
+}
+
 function output(result) {
   console.log(JSON.stringify(result));
+}
+
+function validIdentifier(value) {
+  return Boolean(value?.trim()) && !value.startsWith('--');
 }
 
 // --- gate ---
 // Check if an action is allowed and return incremented counter.
 // Called before any local fix attempt or environment rerun.
 
+function budgetResult(count, max, counterKey, exhaustedMessage) {
+  if (count === null || max === null) return { allowed: false, error: 'Invalid numeric argument' };
+  const exhausted = count >= max;
+  return {
+    allowed: !exhausted,
+    [counterKey]: exhausted ? count : count + 1,
+    message: exhausted ? exhaustedMessage : null,
+  };
+}
+
 function gate() {
   const gateType = getArg('--gate-type');
 
   if (gateType === 'local-fix') {
-    const count = parseInt(getArg('--local-verify-count') || '0', 10);
-    const max = parseInt(getArg('--local-verify-attempts') || '3', 10);
-    if (count >= max) {
-      return output({
-        allowed: false,
-        localVerifyCount: count,
-        message: `Local fix budget exhausted (${count}/${max} attempts)`,
-      });
-    }
-    return output({
-      allowed: true,
-      localVerifyCount: count + 1,
-      message: null,
-    });
+    const count = nonNegativeInteger('--local-verify-count', 0);
+    const max = nonNegativeInteger('--local-verify-attempts', 3);
+    return output(budgetResult(count, max, 'localVerifyCount', `Local fix budget exhausted (${count}/${max} attempts)`));
   }
 
   if (gateType === 'env-rerun') {
-    const count = parseInt(getArg('--env-rerun-count') || '0', 10);
-    if (count >= 2) {
-      return output({
-        allowed: false,
-        envRerunCount: count,
-        message: `Environment issue persists after ${count} reruns. Manual investigation needed.`,
-      });
-    }
-    return output({
-      allowed: true,
-      envRerunCount: count + 1,
-      message: null,
-    });
+    const count = nonNegativeInteger('--env-rerun-count', 0);
+    return output(budgetResult(count, 2, 'envRerunCount', `Environment issue persists after ${count} reruns. Manual investigation needed.`));
   }
 
   output({ allowed: false, message: `Unknown gate type: ${gateType}` });
@@ -100,13 +100,22 @@ function postAction() {
     return output({ error: `Unknown action: ${action}` });
   }
 
+  const trackingFlag = trackByCipeUrl ? '--cipe-url' : '--commit-sha';
+  const trackingValue = trackByCipeUrl ? cipeUrl : commitSha;
+  if (!validIdentifier(trackingValue)) {
+    return output({ error: `Missing tracking identifier: ${trackingFlag}` });
+  }
+  if (trackByCommitSha && getFlag('--cipe-url') && !validIdentifier(cipeUrl)) {
+    return output({ error: 'Missing tracking identifier: --cipe-url' });
+  }
+
   // fix-auto-applying: self-healing did it, NOT the monitor
   const agentTriggered = action !== 'fix-auto-applying';
 
   output({
     waitMode: true,
     pollCount: 0,
-    lastCipeUrl: trackByCipeUrl ? cipeUrl : null,
+    lastCipeUrl: cipeUrl || null,
     expectedCommitSha: trackByCommitSha ? commitSha : null,
     agentTriggered,
   });
@@ -119,9 +128,12 @@ function postAction() {
 function cycleCheck() {
   const status = getArg('--code');
   const wasAgentTriggered = getFlag('--agent-triggered');
-  let cycleCount = parseInt(getArg('--cycle-count') || '0', 10);
-  const maxCycles = parseInt(getArg('--max-cycles') || '10', 10);
-  let envRerunCount = parseInt(getArg('--env-rerun-count') || '0', 10);
+  let cycleCount = nonNegativeInteger('--cycle-count', 0);
+  const maxCycles = nonNegativeInteger('--max-cycles', 10);
+  let envRerunCount = nonNegativeInteger('--env-rerun-count', 0);
+  if (cycleCount === null || maxCycles === null || envRerunCount === null) {
+    return output({ limitReached: true, error: 'Invalid numeric argument' });
+  }
 
   // Cycle classification: if previous cycle was agent-triggered, count it
   if (wasAgentTriggered) cycleCount++;
